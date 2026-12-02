@@ -92,18 +92,48 @@ function renderSignIn() {
   main().innerHTML = `<h1>${esc(CONFIG.title)}</h1>
   <p class="lede">Thank you for helping evaluate machine translation between English and Yorùbá. Sign in with the
   email address the organisers registered for you.</p>
-  <div class="card" style="max-width:28rem"><form id="f"><label class="field" for="email">Email address</label>
+  <div class="card" style="max-width:30rem"><form id="f"><label class="field" for="email">Email address</label>
   <input id="email" type="email" required autocomplete="email" placeholder="you@example.org">
-  <div class="row" style="margin-top:14px"><button class="primary" type="submit">${state.store.isMock ? "Continue (demo)" : "Send me a sign-in link"}</button></div>
-  <p class="status" id="st" role="status"></p></form></div>`;
+  <div class="row" style="margin-top:14px"><button class="primary" type="submit" id="send">${state.store.isMock ? "Continue (demo)" : "Send me a sign-in link"}</button></div>
+  <p class="status" id="st" role="status"></p></form>
+  <form id="fc" hidden style="margin-top:14px"><label class="field" for="code">Sign-in code from the email</label>
+  <input id="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,12}" maxlength="12" required placeholder="123456">
+  <div class="row" style="margin-top:14px"><button class="primary" type="submit">Sign in with code</button></div>
+  <p class="status" id="stc" role="status"></p></form></div>`;
+  let sentTo = "";
   $("#f").addEventListener("submit", async (ev) => {
     ev.preventDefault();
-    const st = $("#st"); st.className = "status"; st.textContent = "Sending…";
+    const st = $("#st"), btn = $("#send"); st.className = "status"; st.textContent = "Sending…"; btn.disabled = true;
     try {
-      await state.store.signIn($("#email").value);
+      sentTo = $("#email").value.trim().toLowerCase();
+      await state.store.signIn(sentTo);
       if (state.store.isMock) { await refreshUser(); route(); return; }
-      st.textContent = "Check your email and open the sign-in link on this device. You can close this tab.";
-    } catch (e) { st.className = "status err"; st.textContent = "Could not send the link: " + (e.message || e); }
+      st.innerHTML = `We have sent a sign-in email to <b>${esc(sentTo)}</b> from <b>info@dupsys.com</b>.
+        It can take a minute or two to arrive. If you do not see it, check your Spam or Junk folder (and, for
+        university or Outlook accounts, the Quarantine), and check that the address above is correct.
+        Open the link on this device, or type the code from the email below.`;
+      $("#fc").hidden = false; $("#code").focus();
+      setTimeout(() => { btn.disabled = false; btn.textContent = "Send a new link"; }, 60000);
+    } catch (e) {
+      btn.disabled = false;
+      const msg = String(e.message || e);
+      st.className = "status err";
+      st.textContent = /rate limit|security purposes|only request this/i.test(msg)
+        ? "Too many sign-in emails were requested. Please wait a few minutes and try again, or use the code in an email you already received."
+        : "Could not send the link: " + msg;
+      if (sentTo) $("#fc").hidden = false;
+    }
+  });
+  $("#fc").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const stc = $("#stc"); stc.className = "status"; stc.textContent = "Checking…";
+    try {
+      await state.store.verifyCode(sentTo || $("#email").value, $("#code").value);
+      await refreshUser(); route();
+    } catch (e) {
+      stc.className = "status err";
+      stc.textContent = "That code did not work: " + (e.message || e) + ". Codes expire after a while and work once; request a new email if needed.";
+    }
   });
 }
 

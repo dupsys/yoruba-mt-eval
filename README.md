@@ -30,6 +30,8 @@ Try the interface without any setup: open `index.html?demo` (synthetic items, st
 5. **Configure sign-in:** *Authentication → URL Configuration*: set *Site URL* and add a *Redirect URL* equal to the
    site address (e.g. `https://dupsys.github.io/yoruba-mt-eval/`). Supabase's built-in email sender has a low hourly
    limit, which is fine for a few evaluators; for more, add your own SMTP server under *Authentication → Emails*.
+   Then paste the templates in `supabase/email_templates.md` into *Confirm signup* and *Magic Link*, so every
+   sign-in email also carries a one-time code that raters can type on the sign-in page.
 6. **Connect the site:** put the *Project URL* and the *anon public* key (*Project Settings → API*) in
    `assets/config.js`, and fill in `contact`. The anon key is meant to be public; **never** use the `service_role`
    key in this site.
