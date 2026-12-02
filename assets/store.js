@@ -33,6 +33,13 @@ class SupabaseStore {
       options: { emailRedirectTo: location.origin + location.pathname } });
     if (error) throw error;
   }
+  // The sign-in email can carry a one-time code ({{ .Token }}) as well as the link. Typing the code works on any
+  // device and is not consumed by mail scanners that pre-open links (e.g. Microsoft Safe Links).
+  async verifyCode(email, code) {
+    const { error } = await this.db.auth.verifyOtp({ email: email.trim().toLowerCase(),
+      token: code.replace(/\s+/g, ""), type: "email" });
+    if (error) throw error;
+  }
   async signOut() { await this.db.auth.signOut(); }
   async me() {
     const s = await this.session(); if (!s) return null;
@@ -193,6 +200,7 @@ class MockStore {
   async session() { const s = this.st(); return s.email ? { user: { email: s.email } } : null; }
   onAuth() {}
   async signIn(email) { const s = this.st(); s.email = email.trim().toLowerCase(); this.put(s); }
+  async verifyCode(email) { return this.signIn(email); }
   async signOut() { const s = this.st(); delete s.email; this.put(s); }
   async me() { const s = this.st(); return s.email ? { email: s.email, rater_code: "DEMO", is_admin: true } : null; }
   async hasConsent() { return !!this.st().consent; }
