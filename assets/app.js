@@ -120,6 +120,7 @@ function renderSignIn() {
       st.className = "status err";
       st.textContent = /rate limit|security purposes|only request this/i.test(msg)
         ? "Too many sign-in emails were requested. Please wait a few minutes and try again, or use the code in an email you already received."
+        : e.busy ? msg + " If you already received a sign-in email in the last hour, you can type its code below."
         : "Could not send the link: " + msg;
       if (sentTo) $("#fc").hidden = false;
     }
@@ -454,17 +455,35 @@ const ago = (t) => { if (!t) return "never"; const m = (Date.now() - new Date(t)
 const bar = (done, total) => `<div class="progress" style="min-width:90px" title="${done}/${total}"><div style="width:${total ? Math.round(100 * done / total) : 0}%"></div></div>`;
 const count = (arr, key) => arr.reduce((o, r) => (r[key] ? (o[r[key]] = (o[r[key]] || 0) + 1) : 0, o), {});
 let monitorTimer = null;
+// Progress-page cache: every row once, then only rows saved since the newest one seen (2-minute overlap for saves in
+// flight). A full reload happens every 15 minutes or when "Refresh" is clicked, so deleted rows also disappear.
+const mon = { r: new Map(), m: new Map(), since: null, full: 0, busy: false };
+const MON_OVERLAP_MS = 120000, MON_FULL_MS = 900000;
+async function monitorData(forceFull) {
+  const key = (x) => x.rater_code + "|" + x.item_id;
+  const full = forceFull || !mon.since || Date.now() - mon.full > MON_FULL_MS;
+  const since = full ? null : new Date(new Date(mon.since).getTime() - MON_OVERLAP_MS).toISOString();
+  const [raters, ratings, mratings, consents] = await Promise.all([state.store.allRaters(), state.store.allRatings(since),
+    state.mItems.length ? state.store.allMeaningRatings(since) : [], state.store.allConsents()]);
+  if (full) { mon.r.clear(); mon.m.clear(); mon.full = Date.now(); }
+  for (const x of ratings) mon.r.set(key(x), x);
+  for (const x of mratings) mon.m.set(key(x), x);
+  const newest = [...ratings, ...mratings].map((x) => x.updated_at).filter(Boolean).sort().pop();
+  if (newest && (!mon.since || newest > mon.since)) mon.since = newest;
+  return [raters, [...mon.r.values()], [...mon.m.values()], consents];
+}
 
-async function renderMonitor(code) {
+async function renderMonitor(code, forceFull = false) {
   if (!state.me.is_admin) return renderHome();
+  if (mon.busy) { mon.again = [code, forceFull]; return; }   // a refresh is running: redo once it finishes
   clearInterval(monitorTimer);
   if (!$("#mon")) main().innerHTML = `<div class="row" style="justify-content:space-between"><h1 style="margin:0">Rater progress</h1>
     <span class="row"><span class="small muted" id="mon-time"></span><button id="mon-refresh">Refresh</button></span></div>
-    <p class="lede">What each evaluator has done so far. Refreshes every minute while this page is open.</p><div id="mon">Loading…</div>`;
-  $("#mon-refresh").onclick = () => renderMonitor(code);
+    <p class="lede">What each evaluator has done so far. Refreshes every minute while this page is open, fetching only answers saved since the last refresh.</p><div id="mon">Loading…</div>`;
+  $("#mon-refresh").onclick = () => renderMonitor(code, true);
+  mon.busy = true;
   try {
-    const [raters, ratings, mratings, consents] = await Promise.all([state.store.allRaters(), state.store.allRatings(),
-      state.mItems.length ? state.store.allMeaningRatings() : [], state.store.allConsents()]);
+    const [raters, ratings, mratings, consents] = await monitorData(forceFull);
     const t1 = state.items.filter((i) => i.package === (state.pkg || "focus"));
     const t1ids = new Set(t1.map((i) => i.item_id)), t2n = state.mItems.length;
     const consented = Object.fromEntries(consents.map((c) => [c.rater_code, c.consented_at]));
@@ -520,7 +539,13 @@ async function renderMonitor(code) {
     $("#mon-time").textContent = "Updated " + new Date().toLocaleTimeString();
     if (sel) $("#detail")?.scrollIntoView({ block: "nearest" });
   } catch (e) { $("#mon").innerHTML = `<p class="status err">Could not load progress: ${esc(e.message || e)}</p>`; }
-  monitorTimer = setInterval(() => { if (location.hash.startsWith("#/monitor")) renderMonitor(code); else clearInterval(monitorTimer); }, 60000);
+  finally { mon.busy = false; }
+  if (mon.again) { const [c, f] = mon.again; mon.again = null; return renderMonitor(c, f); }
+  clearInterval(monitorTimer);
+  monitorTimer = setInterval(() => {
+    if (!location.hash.startsWith("#/monitor")) return clearInterval(monitorTimer);
+    if (!document.hidden) renderMonitor(code);   // no requests while the tab is in the background
+  }, 60000);
 }
 
 // ---------------------------------------------------------------- admin: manage evaluators
