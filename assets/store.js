@@ -14,6 +14,18 @@ function clean(fields) {
   return out;
 }
 
+// The auth server answers a timed-out request (HTTP 504, often with an empty "{}" body) when the database behind it
+// is overloaded. Give the rater a plain explanation instead of "{}".
+export const BUSY = "The sign-in service is busy at the moment. Please wait a minute or two and try again.";
+function busyError(e) {
+  const msg = String(e?.message ?? "").trim();
+  if (e?.status === 504 || e?.status === 503 || e?.name === "AuthRetryableFetchError" || msg === "{}" || msg === "" ||
+      /timeout|timed out|deadline|failed to fetch|network/i.test(msg)) {
+    const b = new Error(BUSY); b.busy = true; b.cause = e; return b;
+  }
+  return e;
+}
+
 // ---------------------------------------------------------------- Supabase
 class SupabaseStore {
   async init() {
@@ -31,14 +43,14 @@ class SupabaseStore {
   async signIn(email) {
     const { error } = await this.db.auth.signInWithOtp({ email: email.trim().toLowerCase(),
       options: { emailRedirectTo: location.origin + location.pathname } });
-    if (error) throw error;
+    if (error) throw busyError(error);
   }
   // The sign-in email can carry a one-time code ({{ .Token }}) as well as the link. Typing the code works on any
   // device and is not consumed by mail scanners that pre-open links (e.g. Microsoft Safe Links).
   async verifyCode(email, code) {
     const { error } = await this.db.auth.verifyOtp({ email: email.trim().toLowerCase(),
       token: code.replace(/\s+/g, ""), type: "email" });
-    if (error) throw error;
+    if (error) throw busyError(error);
   }
   async signOut() { await this.db.auth.signOut(); }
   async me() {
@@ -86,10 +98,13 @@ class SupabaseStore {
     for (const r of p) { const { item_id, rater_code, ...f } = r; await this.save(rater_code, item_id, f); }
     return p.length;
   }
-  async allRatings() {
+  // since (ISO time, optional): only rows saved after it, for the progress page's incremental refresh
+  async allRatings(since) {
     const all = []; let from = 0;
     for (;;) {
-      const { data, error } = await this.db.from("ratings").select("*").range(from, from + 999);
+      let q = this.db.from("ratings").select("*");
+      if (since) q = q.gt("updated_at", since);
+      const { data, error } = await q.order("updated_at").range(from, from + 999);
       if (error) throw error; all.push(...data); if (data.length < 1000) break; from += 1000;
     }
     return all;
@@ -120,10 +135,12 @@ class SupabaseStore {
     const { error } = await this.db.from("meaning_ratings").upsert(row, { onConflict: "rater_code,item_id" });
     if (error) throw error;
   }
-  async allMeaningRatings() {
+  async allMeaningRatings(since) {
     const all = []; let from = 0;
     for (;;) {
-      const { data, error } = await this.db.from("meaning_ratings").select("*").range(from, from + 999);
+      let q = this.db.from("meaning_ratings").select("*");
+      if (since) q = q.gt("updated_at", since);
+      const { data, error } = await q.order("updated_at").range(from, from + 999);
       if (error) { if (String(error.message).includes("meaning_ratings")) return []; throw error; }
       all.push(...data); if (data.length < 1000) break; from += 1000;
     }
